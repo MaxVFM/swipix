@@ -1,4 +1,4 @@
-# Wischi – Galerie aufräumen per Wischgeste
+# Swipix – Galerie aufräumen per Wischgeste
 
 Android-App (Flutter), um die Fotos der Galerie monats- oder ordnerweise durchzugehen:
 

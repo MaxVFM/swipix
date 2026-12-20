@@ -18,7 +18,6 @@ class SwipeScreen extends StatefulWidget {
 
 class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStateMixin {
   late final List<AssetEntity> _assets = widget.group.assets;
-  late final List<Folder> _folders = widget.gallery.folders;
   final List<Decision> _pending = [];
   final Map<String, Future<Uint8List?>> _images = {};
   int _index = 0;
@@ -144,52 +143,70 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
 
   // ---------- Ordnerauswahl ----------
 
-  Future<String?> _pickFolder(AssetEntity asset) {
-    final choices = _folders.where((f) => f.path != asset.relativePath).toList();
-    return showModalBottomSheet<String>(
+  Future<String?> _pickFolder(AssetEntity asset) async {
+    final gallery = widget.gallery;
+    final path = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (c) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.6),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('In Ordner verschieben', style: Theme.of(c).textTheme.titleMedium),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final f in choices)
-                      FilledButton.tonal(
-                        onPressed: () => Navigator.pop(c, f.path),
-                        child: Text(f.name),
+      builder: (c) => StatefulBuilder(builder: (c, setSheet) {
+        final choices = gallery.folders.where((f) => f.path != asset.relativePath);
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.6),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: Text('In Ordner verschieben', style: Theme.of(c).textTheme.titleMedium)),
+                      SegmentedButton<FolderSort>(
+                        showSelectedIcon: false,
+                        style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                        segments: const [
+                          ButtonSegment(value: FolderSort.frequent, icon: Icon(Icons.bar_chart_rounded), tooltip: 'Häufigkeit'),
+                          ButtonSegment(value: FolderSort.alphabet, icon: Icon(Icons.sort_by_alpha_rounded), tooltip: 'Alphabet'),
+                          ButtonSegment(value: FolderSort.recent, icon: Icon(Icons.history_rounded), tooltip: 'Zuletzt verwendet'),
+                        ],
+                        selected: {gallery.folderSort},
+                        onSelectionChanged: (v) async {
+                          await gallery.setFolderSort(v.first);
+                          setSheet(() {});
+                        },
                       ),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final name = await _askFolderName(c);
-                        if (name != null && c.mounted) Navigator.pop(c, 'Pictures/$name/');
-                      },
-                      icon: const Icon(Icons.create_new_folder_outlined),
-                      label: const Text('Neuer Ordner'),
-                    ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final f in choices)
+                        FilledButton.tonal(
+                          onPressed: () => Navigator.pop(c, f.path),
+                          child: Text(f.name),
+                        ),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final name = await _askFolderName(c);
+                          if (name != null && c.mounted) Navigator.pop(c, 'Pictures/$name/');
+                        },
+                        icon: const Icon(Icons.create_new_folder_outlined),
+                        label: const Text('Neuer Ordner'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
-      ),
-    ).then((path) {
-      if (path != null && !_folders.any((f) => f.path == path)) {
-        _folders.insert(0, Folder(path, 0));
-      }
-      return path;
-    });
+        );
+      }),
+    );
+    if (path != null) await gallery.markUsed(path);
+    return path;
   }
 
   Future<String?> _askFolderName(BuildContext context) {
@@ -343,32 +360,73 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
     );
   }
 
-  /// Zeigt beim Ziehen an, was passiert.
+  static const _red = Color(0xFFFF4D67);
+  static const _green = Color(0xFF22C55E);
+  static const _blue = Color(0xFF3B82F6);
+
+  static (IconData, Color, String) _style(Swipe s) => switch (s) {
+        Swipe.delete => (Icons.delete_rounded, _red, 'Löschen'),
+        Swipe.keep => (Icons.favorite_rounded, _green, 'Behalten'),
+        Swipe.move => (Icons.folder_rounded, _blue, 'Ordner'),
+      };
+
+  /// Zeigt beim Ziehen an, was passiert: farbiger Schleier und Symbol.
   Widget _stamp() {
     final d = _drag;
-    final (String label, Color color, Alignment align, double strength) =
-        d.dy < 0 && d.dy.abs() > d.dx.abs()
-            ? ('ORDNER', Colors.blue, Alignment.bottomCenter, -d.dy)
-            : d.dx > 0
-                ? ('BEHALTEN', Colors.green, Alignment.topLeft, d.dx)
-                : ('LÖSCHEN', Colors.red, Alignment.topRight, -d.dx);
-    final opacity = (strength / _threshold).clamp(0.0, 1.0);
-    if (opacity == 0) return const SizedBox.shrink();
-    return Align(
-      alignment: align,
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Opacity(
-          opacity: opacity,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              border: Border.all(color: color, width: 4),
-              borderRadius: BorderRadius.circular(8),
-              color: Colors.black38,
+    final (Swipe swipe, double strength) = d.dy < 0 && d.dy.abs() > d.dx.abs()
+        ? (Swipe.move, -d.dy)
+        : d.dx > 0
+            ? (Swipe.keep, d.dx)
+            : (Swipe.delete, -d.dx);
+    final o = (strength / _threshold).clamp(0.0, 1.0);
+    if (o == 0) return const SizedBox.shrink();
+    final (icon, color, label) = _style(swipe);
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: Padding(
+          padding: const EdgeInsets.all(4), // Card-Rand
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  colors: [color.withValues(alpha: 0.55 * o), color.withValues(alpha: 0.15 * o)],
+                ),
+              ),
+              child: Center(
+                child: Opacity(
+                  opacity: o,
+                  child: Transform.scale(
+                    scale: 0.7 + 0.3 * o,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 96,
+                          height: 96,
+                          decoration: BoxDecoration(
+                            color: color,
+                            shape: BoxShape.circle,
+                            boxShadow: [BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: 24)],
+                          ),
+                          child: Icon(icon, color: Colors.white, size: 48),
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          label,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w600,
+                            shadows: [Shadow(blurRadius: 8, color: Colors.black54)],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
-            child: Text(label,
-                style: TextStyle(color: color, fontSize: 28, fontWeight: FontWeight.w900, letterSpacing: 2)),
           ),
         ),
       ),
@@ -376,30 +434,38 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
   }
 
   Widget _actionButtons() {
-    Widget btn(IconData icon, Color color, String label, Swipe s) => Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton.filledTonal(
-              iconSize: 32,
-              padding: const EdgeInsets.all(14),
-              style: IconButton.styleFrom(foregroundColor: color),
-              onPressed: () => _decide(s),
-              icon: Icon(icon),
-              tooltip: label,
+    final scheme = Theme.of(context).colorScheme;
+    Widget btn(Swipe s, double size) {
+      final (icon, color, label) = _style(s);
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Material(
+            color: scheme.surfaceContainerHigh,
+            shape: const CircleBorder(),
+            elevation: 3,
+            shadowColor: Colors.black26,
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () => _decide(s),
+              child: SizedBox.square(
+                dimension: size,
+                child: Icon(icon, color: color, size: size * 0.46, semanticLabel: label),
+              ),
             ),
-            const SizedBox(height: 4),
-            Text(label, style: Theme.of(context).textTheme.labelSmall),
-          ],
-        );
+          ),
+          const SizedBox(height: 6),
+          Text(label, style: Theme.of(context).textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant)),
+        ],
+      );
+    }
+
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.only(bottom: 20),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: [
-          btn(Icons.delete_outline, Colors.red, 'Löschen', Swipe.delete),
-          btn(Icons.drive_file_move_outline, Colors.blue, 'Ordner', Swipe.move),
-          btn(Icons.favorite_border, Colors.green, 'Behalten', Swipe.keep),
-        ],
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [btn(Swipe.delete, 68), btn(Swipe.move, 54), btn(Swipe.keep, 68)],
       ),
     );
   }
@@ -420,9 +486,9 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
             if (_pending.isEmpty)
               Text('Alles gespeichert.', style: t.bodyLarge)
             else ...[
-              _summaryRow(Icons.delete_outline, Colors.red, 'In den Papierkorb', count(Swipe.delete)),
-              _summaryRow(Icons.drive_file_move_outline, Colors.blue, 'Verschieben', count(Swipe.move)),
-              _summaryRow(Icons.favorite_border, Colors.green, 'Behalten', count(Swipe.keep)),
+              _summaryRow(Swipe.delete, 'In den Papierkorb', count(Swipe.delete)),
+              _summaryRow(Swipe.move, 'Verschieben', count(Swipe.move)),
+              _summaryRow(Swipe.keep, 'Behalten', count(Swipe.keep)),
             ],
             const SizedBox(height: 32),
             FilledButton.icon(
@@ -436,8 +502,8 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
     );
   }
 
-  Widget _summaryRow(IconData icon, Color color, String label, int n) => ListTile(
-        leading: Icon(icon, color: color),
+  Widget _summaryRow(Swipe s, String label, int n) => ListTile(
+        leading: Icon(_style(s).$1, color: _style(s).$2),
         title: Text(label),
         trailing: Text('$n', style: Theme.of(context).textTheme.titleMedium),
       );

@@ -43,7 +43,10 @@ class ReminderSettings {
 class Reminders {
   static final _plugin = FlutterLocalNotificationsPlugin();
 
-  static Future<void> init() async {
+  // Erst bei Bedarf initialisieren, damit der App-Start nicht wartet.
+  static final Future<void> _ready = _init();
+
+  static Future<void> _init() async {
     tzdata.initializeTimeZones();
     final zone = await FlutterTimezone.getLocalTimezone();
     tz.setLocalLocation(tz.getLocation(zone.identifier));
@@ -57,6 +60,7 @@ class Reminders {
   /// Plant die Erinnerung neu. Gibt false zurück, wenn Benachrichtigungen
   /// nicht erlaubt wurden.
   static Future<bool> schedule(ReminderSettings s) async {
+    await _ready;
     await _plugin.cancelAll();
     if (s.frequency == Frequency.off) return true;
 

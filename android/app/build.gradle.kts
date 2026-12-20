@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "de.maxvfm.wischi"
+    namespace = "de.maxvfm.swipix"
     compileSdk = 37 // von flutter_local_notifications verlangt
     ndkVersion = flutter.ndkVersion
 
@@ -17,7 +17,7 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "de.maxvfm.wischi"
+        applicationId = "de.maxvfm.swipix"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 30 // Android 11: MediaStore-Papierkorb und Sammel-Verschieben

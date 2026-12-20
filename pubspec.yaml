@@ -1,7 +1,7 @@
-name: wischi
-description: "Wischi – Galerie aufräumen per Wischgeste."
+﻿name: swipix
+description: "Swipix â€“ Galerie aufrÃ¤umen per Wischgeste."
 publish_to: 'none'
-version: 0.1.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ^3.13.3
@@ -26,11 +26,13 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/logo/swipix_logo.png
 
 flutter_launcher_icons:
   android: true
   ios: false
-  image_path: "assets/logo/wischi_logo.png"
+  image_path: "assets/logo/swipix_logo.png"
   adaptive_icon_background: "#5B3BE8"
-  adaptive_icon_foreground: "assets/logo/wischi_foreground.png"
-  adaptive_icon_monochrome: "assets/logo/wischi_foreground.png"
+  adaptive_icon_foreground: "assets/logo/swipix_foreground.png"
+  adaptive_icon_monochrome: "assets/logo/swipix_foreground.png"

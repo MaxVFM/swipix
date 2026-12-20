@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
 import 'package:intl/intl.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -5,6 +8,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 enum Grouping { month, folder }
 
 enum Swipe { delete, keep, move }
+
+/// Sortierung der Ordner-Schnellauswahl.
+enum FolderSort { frequent, alphabet, recent }
 
 class Decision {
   Decision(this.asset, this.swipe, [this.targetFolder]);
@@ -22,9 +28,12 @@ class PhotoGroup {
 }
 
 class Folder {
-  Folder(this.path, this.count);
+  Folder(this.path, this.count, this.lastUsed);
   final String path;
   final int count;
+
+  /// Zuletzt als Ziel gewählt oder neuestes Foto darin (ms seit Epoche).
+  final int lastUsed;
   String get name => folderName(path);
 }
 
@@ -41,18 +50,26 @@ class ApplyResult {
 /// und führt die Wisch-Entscheidungen aus.
 class Gallery {
   static const _reviewedKey = 'reviewed_ids';
+  static const _usedKey = 'folder_used';
+  static const _sortKey = 'folder_sort';
+  static const _pageSize = 500;
 
   List<AssetEntity> _all = [];
   Set<String> _reviewed = {};
+  Map<String, int> _used = {};
+  FolderSort _folderSort = FolderSort.frequent;
 
   Future<bool> requestAccess() async {
     final state = await PhotoManager.requestPermissionExtend();
     return state.hasAccess;
   }
 
-  Future<void> load() async {
+  /// Lädt alle Fotos seitenweise; [onProgress] erhält (geladen, gesamt).
+  Future<void> load({void Function(int done, int total)? onProgress}) async {
     final prefs = await SharedPreferences.getInstance();
     _reviewed = (prefs.getStringList(_reviewedKey) ?? []).toSet();
+    _folderSort = FolderSort.values[prefs.getInt(_sortKey) ?? 0];
+    _used = Map<String, int>.from(jsonDecode(prefs.getString(_usedKey) ?? '{}') as Map);
     final paths = await PhotoManager.getAssetPathList(
       type: RequestType.common,
       onlyAll: true,
@@ -65,7 +82,17 @@ class Gallery {
       return;
     }
     final all = paths.first;
-    _all = await all.getAssetListRange(start: 0, end: await all.assetCountAsync);
+    final total = await all.assetCountAsync;
+    final loaded = <AssetEntity>[];
+    onProgress?.call(0, total);
+    for (var start = 0; start < total; start += _pageSize) {
+      loaded.addAll(await all.getAssetListRange(start: start, end: math.min(start + _pageSize, total)));
+      onProgress?.call(loaded.length, total);
+    }
+    _all = loaded;
+    // Gemerkte Ordner ohne Fotos (gelöscht oder nie befüllt) vergessen.
+    final folderPaths = _all.map((a) => a.relativePath).toSet();
+    _used.removeWhere((p, _) => !folderPaths.contains(p));
     // Gelöschte Fotos aus der Merkliste entfernen, damit sie nicht wächst.
     final existing = _all.map((a) => a.id).toSet();
     if (_reviewed.any((id) => !existing.contains(id))) {
@@ -74,15 +101,41 @@ class Gallery {
     }
   }
 
-  /// Alle vorhandenen Ordner, die meistgenutzten zuerst.
+  bool get isEmpty => _all.isEmpty;
+
+  FolderSort get folderSort => _folderSort;
+
+  Future<void> setFolderSort(FolderSort sort) async {
+    _folderSort = sort;
+    await (await SharedPreferences.getInstance()).setInt(_sortKey, sort.index);
+  }
+
+  /// Merkt sich einen Zielordner für die Sortierung „Letzte“.
+  Future<void> markUsed(String path) async {
+    _used[path] = DateTime.now().millisecondsSinceEpoch;
+    await (await SharedPreferences.getInstance()).setString(_usedKey, jsonEncode(_used));
+  }
+
+  /// Alle vorhandenen Ordner (plus in der App neu angelegte), sortiert nach [folderSort].
   List<Folder> get folders {
     final counts = <String, int>{};
+    final latest = Map.of(_used);
     for (final a in _all) {
       final p = a.relativePath;
-      if (p != null && p.isNotEmpty) counts[p] = (counts[p] ?? 0) + 1;
+      if (p == null || p.isEmpty) continue;
+      counts[p] = (counts[p] ?? 0) + 1;
+      latest[p] = math.max(latest[p] ?? 0, a.createDateTime.millisecondsSinceEpoch);
     }
-    return counts.entries.map((e) => Folder(e.key, e.value)).toList()
-      ..sort((a, b) => b.count.compareTo(a.count));
+    final list = [for (final p in latest.keys) Folder(p, counts[p] ?? 0, latest[p]!)];
+    switch (_folderSort) {
+      case FolderSort.frequent:
+        list.sort((a, b) => b.count.compareTo(a.count));
+      case FolderSort.alphabet:
+        list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      case FolderSort.recent:
+        list.sort((a, b) => b.lastUsed.compareTo(a.lastUsed));
+    }
+    return list;
   }
 
   /// Noch nicht sortierte Fotos, gruppiert. Monate: neueste zuerst.

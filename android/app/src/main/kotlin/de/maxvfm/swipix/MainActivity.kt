@@ -1,4 +1,4 @@
-package de.maxvfm.wischi
+package de.maxvfm.swipix
 
 import io.flutter.embedding.android.FlutterActivity
 
