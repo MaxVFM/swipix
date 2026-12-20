@@ -7,6 +7,8 @@ import 'package:photo_manager/photo_manager.dart';
 import 'gallery.dart';
 import 'settings_screen.dart';
 import 'swipe_screen.dart';
+import 'update_banner.dart';
+import 'updater.dart';
 
 const brand = Color(0xFF6C4DF6);
 
@@ -43,7 +45,7 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _gallery = Gallery();
   Grouping _grouping = Grouping.month;
   bool? _hasAccess;
@@ -55,7 +57,20 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _start();
+    Updater.instance.checkInBackground();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) Updater.instance.checkInBackground();
   }
 
   /// Zeigt sofort die gespeicherte Liste und gleicht danach im Hintergrund ab.
@@ -144,6 +159,7 @@ class _HomeScreenState extends State<HomeScreen> {
             onSelectionChanged: (s) => setState(() => _grouping = s.first),
           ),
         ),
+        const UpdateBanner(),
         if (_loading) LinearProgressIndicator(value: _total == 0 ? null : _done / _total, minHeight: 2),
         Expanded(
           child: RefreshIndicator(

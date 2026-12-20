@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+import 'decision_list.dart';
 import 'gallery.dart';
 import 'photo_viewer.dart';
+import 'swipe_style.dart';
 
 class SwipeScreen extends StatefulWidget {
   const SwipeScreen({super.key, required this.gallery, required this.group});
@@ -23,6 +25,9 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
   final Map<String, Future<Uint8List?>> _images = {};
   int _index = 0;
   bool _saving = false;
+
+  /// Zwischenübersicht nach „Speichern“, vor dem Ausführen.
+  bool _reviewing = false;
 
   Offset _drag = Offset.zero;
   late final AnimationController _fly = AnimationController(
@@ -64,6 +69,7 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
       Swipe.delete => Offset(-size.width * 1.5, _drag.dy),
       Swipe.keep => Offset(size.width * 1.5, _drag.dy),
       Swipe.move => Offset(_drag.dx, -size.height),
+      Swipe.skip => Offset(_drag.dx, size.height),
     });
     setState(() {
       _pending.add(Decision(asset, swipe, target));
@@ -82,6 +88,7 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
     setState(() {
       _pending.removeLast();
       _index--;
+      _reviewing = false;
       _drag = Offset.zero;
     });
   }
@@ -90,6 +97,8 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
     final d = _drag;
     if (d.dy < -_threshold && d.dy.abs() > d.dx.abs()) {
       _decide(Swipe.move);
+    } else if (d.dy > _threshold && d.dy.abs() > d.dx.abs()) {
+      _decide(Swipe.skip);
     } else if (d.dx > _threshold) {
       _decide(Swipe.keep);
     } else if (d.dx < -_threshold) {
@@ -101,26 +110,49 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
 
   // ---------- Speichern / Abbrechen ----------
 
-  Future<void> _save({required bool close}) async {
-    if (_pending.isEmpty) {
-      if (close) Navigator.pop(context);
-      return;
+  /// Führt die Entscheidungen aus; am Ende der Gruppe zurück zur Übersicht.
+  Future<void> _confirm() async {
+    final work = _pending.where((d) => d.swipe != Swipe.skip).toList();
+    if (work.isNotEmpty) {
+      setState(() => _saving = true);
+      final r = await widget.gallery.apply(work);
+      if (!mounted) return;
+      final parts = [
+        if (r.trashed > 0) '${r.trashed} gelöscht',
+        if (r.moved > 0) '${r.moved} verschoben',
+        if (r.kept > 0) '${r.kept} behalten',
+        if (r.failed > 0) '${r.failed} nicht ausgeführt',
+      ];
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(parts.join(' · '))));
     }
-    setState(() => _saving = true);
-    final r = await widget.gallery.apply(List.of(_pending));
-    if (!mounted) return;
     setState(() {
       _pending.clear();
       _saving = false;
+      _reviewing = false;
     });
-    final parts = [
-      if (r.trashed > 0) '${r.trashed} gelöscht',
-      if (r.moved > 0) '${r.moved} verschoben',
-      if (r.kept > 0) '${r.kept} behalten',
-      if (r.failed > 0) '${r.failed} nicht ausgeführt',
-    ];
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(parts.join(' · '))));
-    if (close || _current == null) Navigator.pop(context);
+    if (_current == null) Navigator.pop(context);
+  }
+
+  // ---------- Kontrolle / neu entscheiden ----------
+
+  Future<void> _openList(Swipe swipe) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => DecisionList(swipe: swipe, pending: _pending, onTap: _redecide)),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _redecide(Decision d) async {
+    final swipe = await PhotoViewer.open(context, d.asset, preview: _image(d.asset), decide: true, selected: d.swipe);
+    if (swipe == null || !mounted) return;
+    String? target;
+    if (swipe == Swipe.move) {
+      target = await _pickFolder(d.asset);
+      if (target == null) return;
+    }
+    final i = _pending.indexOf(d);
+    if (i >= 0 && mounted) setState(() => _pending[i] = Decision(d.asset, swipe, target));
   }
 
   Future<void> _cancel() async {
@@ -266,7 +298,9 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
               icon: const Icon(Icons.undo),
             ),
             TextButton(
-              onPressed: _pending.isEmpty || _saving ? null : () => _save(close: false),
+              onPressed: _pending.isEmpty || _saving || _reviewing || current == null
+                  ? null
+                  : () => setState(() => _reviewing = true),
               child: const Text('Speichern'),
             ),
           ],
@@ -274,8 +308,8 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
         body: SafeArea(
           child: _saving
               ? const Center(child: CircularProgressIndicator())
-              : current == null
-                  ? _summary()
+              : current == null || _reviewing
+                  ? _summary(finished: current == null)
                   : Column(
                       children: [
                         Expanded(child: _cardStack(current)),
@@ -362,27 +396,18 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
     );
   }
 
-  static const _red = Color(0xFFFF4D67);
-  static const _green = Color(0xFF22C55E);
-  static const _blue = Color(0xFF3B82F6);
-
-  static (IconData, Color, String) _style(Swipe s) => switch (s) {
-        Swipe.delete => (Icons.delete_rounded, _red, 'Löschen'),
-        Swipe.keep => (Icons.favorite_rounded, _green, 'Behalten'),
-        Swipe.move => (Icons.folder_rounded, _blue, 'Ordner'),
-      };
-
   /// Zeigt beim Ziehen an, was passiert: farbiger Schleier und Symbol.
   Widget _stamp() {
     final d = _drag;
-    final (Swipe swipe, double strength) = d.dy < 0 && d.dy.abs() > d.dx.abs()
-        ? (Swipe.move, -d.dy)
+    final vertical = d.dy.abs() > d.dx.abs();
+    final (Swipe swipe, double strength) = vertical
+        ? (d.dy < 0 ? (Swipe.move, -d.dy) : (Swipe.skip, d.dy))
         : d.dx > 0
             ? (Swipe.keep, d.dx)
             : (Swipe.delete, -d.dx);
     final o = (strength / _threshold).clamp(0.0, 1.0);
     if (o == 0) return const SizedBox.shrink();
-    final (icon, color, label) = _style(swipe);
+    final (icon, color, label) = swipeStyle(swipe);
     return Positioned.fill(
       child: IgnorePointer(
         child: Padding(
@@ -435,55 +460,49 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
     );
   }
 
+  /// Langes Halten öffnet die Kontroll-Liste der jeweiligen Art.
   Widget _actionButtons() {
-    final scheme = Theme.of(context).colorScheme;
-    Widget btn(Swipe s, double size) {
-      final (icon, color, label) = _style(s);
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Material(
-            color: scheme.surfaceContainerHigh,
-            shape: const CircleBorder(),
-            elevation: 3,
-            shadowColor: Colors.black26,
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: () => _decide(s),
-              child: SizedBox.square(
-                dimension: size,
-                child: Icon(icon, color: color, size: size * 0.46, semanticLabel: label),
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(label, style: Theme.of(context).textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant)),
-        ],
-      );
-    }
-
+    Widget btn(Swipe swipe, double size) => SwipeButton(
+          swipe: swipe,
+          size: size,
+          onTap: () => _decide(swipe),
+          onLongPress: () => _openList(swipe),
+        );
     return Padding(
       padding: const EdgeInsets.only(bottom: 20),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         crossAxisAlignment: CrossAxisAlignment.end,
-        children: [btn(Swipe.delete, 68), btn(Swipe.move, 54), btn(Swipe.keep, 68)],
+        children: [btn(Swipe.delete, 68), btn(Swipe.move, 52), btn(Swipe.skip, 52), btn(Swipe.keep, 68)],
       ),
     );
   }
 
-  Widget _summary() {
+  Widget _summary({required bool finished}) {
     int count(Swipe s) => _pending.where((d) => d.swipe == s).length;
     final t = Theme.of(context).textTheme;
+    final open = _pending.any((d) => d.swipe != Swipe.skip);
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.check_circle_outline, size: 72, color: Colors.green),
+            Icon(
+              finished ? Icons.check_circle_outline : Icons.fact_check_outlined,
+              size: 72,
+              color: finished ? const Color(0xFF22C55E) : Theme.of(context).colorScheme.primary,
+            ),
             const SizedBox(height: 16),
-            Text('${widget.group.title} durchgesehen', style: t.titleLarge, textAlign: TextAlign.center),
+            Text(
+              finished ? '${widget.group.title} durchgesehen' : 'Zwischenstand prüfen',
+              style: t.titleLarge,
+              textAlign: TextAlign.center,
+            ),
+            if (_pending.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text('Tippe auf eine Zeile, um die Fotos zu kontrollieren.', style: t.bodySmall),
+            ],
             const SizedBox(height: 24),
             if (_pending.isEmpty)
               Text('Alles gespeichert.', style: t.bodyLarge)
@@ -491,22 +510,42 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
               _summaryRow(Swipe.delete, 'In den Papierkorb', count(Swipe.delete)),
               _summaryRow(Swipe.move, 'Verschieben', count(Swipe.move)),
               _summaryRow(Swipe.keep, 'Behalten', count(Swipe.keep)),
+              _summaryRow(Swipe.skip, 'Später ansehen', count(Swipe.skip)),
             ],
             const SizedBox(height: 32),
             FilledButton.icon(
-              onPressed: () => _save(close: true),
+              onPressed: _confirm,
               icon: const Icon(Icons.check),
-              label: Text(_pending.isEmpty ? 'Fertig' : 'Bestätigen'),
+              label: Text(open ? 'Bestätigen' : 'Fertig'),
             ),
+            if (!finished)
+              TextButton(
+                onPressed: () => setState(() => _reviewing = false),
+                child: const Text('Weiter sortieren'),
+              ),
           ],
         ),
       ),
     );
   }
 
-  Widget _summaryRow(Swipe s, String label, int n) => ListTile(
-        leading: Icon(_style(s).$1, color: _style(s).$2),
+  Widget _summaryRow(Swipe s, String label, int n) {
+    final (icon, color, _) = swipeStyle(s);
+    return Card.filled(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      child: ListTile(
+        enabled: n > 0,
+        onTap: () => _openList(s),
+        leading: CircleAvatar(backgroundColor: color, child: Icon(icon, color: Colors.white)),
         title: Text(label),
-        trailing: Text('$n', style: Theme.of(context).textTheme.titleMedium),
-      );
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('$n', style: Theme.of(context).textTheme.titleMedium),
+            const Icon(Icons.chevron_right),
+          ],
+        ),
+      ),
+    );
+  }
 }

@@ -10,7 +10,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 enum Grouping { month, folder }
 
-enum Swipe { delete, keep, move }
+/// skip = später: bleibt unsortiert und taucht beim nächsten Mal wieder auf.
+enum Swipe { delete, keep, move, skip }
 
 /// Sortierung der Ordner-Schnellauswahl.
 enum FolderSort { frequent, alphabet, recent }

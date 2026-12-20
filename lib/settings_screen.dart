@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import 'reminders.dart';
+import 'update_banner.dart';
+import 'updater.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -119,6 +121,45 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                       : 'Android fragt sonst bei jedem Speichern nach. Tippen, um „Medienverwaltung“ zu erlauben.'),
                   onTap: _canManageMedia ? null : PhotoManager.requestManageMedia,
                 ),
+                const Divider(height: 32),
+                ListenableBuilder(
+                  listenable: Updater.instance,
+                  builder: (context, _) {
+                    final u = Updater.instance;
+                    return Column(
+                      children: [
+                        ListTile(
+                          leading: const Icon(Icons.system_update_outlined),
+                          title: const Text('App-Updates'),
+                          subtitle: Text([
+                            if (u.installed != null) 'Installiert: ${u.installed!.version}',
+                            switch (u.state) {
+                              UpdateState.checking => 'Suche …',
+                              UpdateState.upToDate => 'Aktuell',
+                              UpdateState.error => u.error ?? 'Fehler',
+                              _ when u.updateAvailable => 'Version ${u.latest!.versionName} verfügbar',
+                              _ => '',
+                            },
+                          ].where((t) => t.isNotEmpty).join(' · ')),
+                          trailing: IconButton(
+                            tooltip: 'Nach Updates suchen',
+                            onPressed: u.state == UpdateState.checking ? null : u.check,
+                            icon: const Icon(Icons.refresh),
+                          ),
+                        ),
+                        const UpdateBanner(),
+                        SwitchListTile(
+                          secondary: const Icon(Icons.wifi),
+                          title: const Text('Nur im WLAN automatisch laden'),
+                          value: u.wifiOnly,
+                          onChanged: u.setWifiOnly,
+                        ),
+                        const ChangelogList(),
+                      ],
+                    );
+                  },
+                ),
+                const Divider(height: 32),
                 const ListTile(
                   leading: Icon(Icons.info_outline),
                   title: Text('Gelöschte Fotos'),
