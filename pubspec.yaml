@@ -1,0 +1,36 @@
+name: wischi
+description: "Wischi – Galerie aufräumen per Wischgeste."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_local_notifications: ^23.2.0
+  flutter_localizations:
+    sdk: flutter
+  flutter_timezone: ^5.1.1
+  intl: ^0.20.3
+  photo_manager: ^3.12.0
+  shared_preferences: ^2.5.6
+  timezone: ^0.11.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+
+flutter:
+  uses-material-design: true
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/logo/wischi_logo.png"
+  adaptive_icon_background: "#5B3BE8"
+  adaptive_icon_foreground: "assets/logo/wischi_foreground.png"
+  adaptive_icon_monochrome: "assets/logo/wischi_foreground.png"
