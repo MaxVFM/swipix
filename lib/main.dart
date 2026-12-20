@@ -50,41 +50,49 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _loading = true;
   int _done = 0, _total = 0;
 
+  Future<void>? _refreshing;
+
   @override
   void initState() {
     super.initState();
-    _reload();
+    _start();
   }
 
-  Future<void> _reload() async {
-    setState(() => _loading = true);
+  /// Zeigt sofort die gespeicherte Liste und gleicht danach im Hintergrund ab.
+  Future<void> _start() async {
     final access = await _gallery.requestAccess();
-    if (access) {
-      await _gallery.load(
-        onProgress: (done, total) {
-          if (mounted) {
-            setState(() {
-              _done = done;
-              _total = total;
-            });
-          }
-        },
-      );
-    }
-    if (mounted) {
-      setState(() {
-        _hasAccess = access;
-        _loading = false;
-      });
-    }
+    if (access) await _gallery.loadCache();
+    if (!mounted) return;
+    setState(() => _hasAccess = access);
+    if (access) await _refresh();
   }
+
+  Future<void> _refresh() => _refreshing ??= () async {
+        setState(() => _loading = true);
+        try {
+          await _gallery.refresh(
+            onProgress: (done, total) {
+              if (mounted) {
+                setState(() {
+                  _done = done;
+                  _total = total;
+                });
+              }
+            },
+          );
+        } finally {
+          _refreshing = null;
+          if (mounted) setState(() => _loading = false);
+        }
+      }();
 
   Future<void> _open(PhotoGroup group) async {
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => SwipeScreen(gallery: _gallery, group: group)),
     );
-    _reload();
+    // Die Galerie hat Löschen/Verschieben/Behalten schon übernommen.
+    if (mounted) setState(() {});
   }
 
   @override
@@ -108,7 +116,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _body() {
-    if (_loading && (_hasAccess == null || _gallery.isEmpty)) return _loadingView();
+    if (_hasAccess == null || (_loading && _gallery.isEmpty)) return _loadingView();
     if (_hasAccess != true) {
       return _message(
         Icons.photo_library_outlined,
@@ -116,7 +124,7 @@ class _HomeScreenState extends State<HomeScreen> {
         FilledButton(
           onPressed: () async {
             await PhotoManager.openSetting();
-            _reload();
+            _start();
           },
           child: const Text('Zugriff erlauben'),
         ),
@@ -136,10 +144,10 @@ class _HomeScreenState extends State<HomeScreen> {
             onSelectionChanged: (s) => setState(() => _grouping = s.first),
           ),
         ),
-        if (_loading) const LinearProgressIndicator(),
+        if (_loading) LinearProgressIndicator(value: _total == 0 ? null : _done / _total, minHeight: 2),
         Expanded(
           child: RefreshIndicator(
-            onRefresh: _reload,
+            onRefresh: _refresh,
             child: groups.isEmpty
                 ? ListView(children: [
                     _message(Icons.celebration_outlined, 'Alles sortiert! Keine neuen Fotos.', null),

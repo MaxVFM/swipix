@@ -1,7 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:intl/intl.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -64,12 +67,38 @@ class Gallery {
     return state.hasAccess;
   }
 
-  /// Lädt alle Fotos seitenweise; [onProgress] erhält (geladen, gesamt).
-  Future<void> load({void Function(int done, int total)? onProgress}) async {
+  /// Fotos, die in dieser Sitzung gelöscht wurden. Ein gerade laufender
+  /// Abgleich könnte sie noch gelesen haben.
+  final Set<String> _trashedIds = {};
+
+  /// In dieser Sitzung verschobene Fotos (id → Zielordner), aus demselben Grund.
+  final Map<String, String> _movedTo = {};
+
+  Future<File> get _cacheFile async =>
+      File('${(await getApplicationSupportDirectory()).path}/assets_cache.json');
+
+  /// Lädt Einstellungen und die zuletzt gespeicherte Fotoliste.
+  /// Gibt true zurück, wenn es eine gespeicherte Liste gab.
+  Future<bool> loadCache() async {
     final prefs = await SharedPreferences.getInstance();
     _reviewed = (prefs.getStringList(_reviewedKey) ?? []).toSet();
     _folderSort = FolderSort.values[prefs.getInt(_sortKey) ?? 0];
     _used = Map<String, int>.from(jsonDecode(prefs.getString(_usedKey) ?? '{}') as Map);
+    try {
+      final file = await _cacheFile;
+      if (!await file.exists()) return false;
+      final text = await file.readAsString();
+      final rows = await Isolate.run(() => jsonDecode(text) as List);
+      _all = [for (final r in rows) _fromRow(r as List)];
+      return _all.isNotEmpty;
+    } catch (_) {
+      return false; // Kaputter Cache: einfach neu einlesen.
+    }
+  }
+
+  /// Gleicht die Fotoliste mit der Galerie ab (seitenweise);
+  /// [onProgress] erhält (geladen, gesamt).
+  Future<void> refresh({void Function(int done, int total)? onProgress}) async {
     final paths = await PhotoManager.getAssetPathList(
       type: RequestType.common,
       onlyAll: true,
@@ -77,19 +106,24 @@ class Gallery {
         orders: [const OrderOption(type: OrderOptionType.createDate, asc: true)],
       ),
     );
-    if (paths.isEmpty) {
-      _all = [];
-      return;
-    }
-    final all = paths.first;
-    final total = await all.assetCountAsync;
     final loaded = <AssetEntity>[];
-    onProgress?.call(0, total);
-    for (var start = 0; start < total; start += _pageSize) {
-      loaded.addAll(await all.getAssetListRange(start: start, end: math.min(start + _pageSize, total)));
-      onProgress?.call(loaded.length, total);
+    if (paths.isNotEmpty) {
+      final all = paths.first;
+      final total = await all.assetCountAsync;
+      onProgress?.call(0, total);
+      for (var start = 0; start < total; start += _pageSize) {
+        loaded.addAll(await all.getAssetListRange(start: start, end: math.min(start + _pageSize, total)));
+        onProgress?.call(loaded.length, total);
+      }
     }
-    _all = loaded;
+    // Während des Abgleichs gespeicherte Änderungen nicht überschreiben.
+    _all = [
+      for (final a in loaded)
+        if (!_trashedIds.contains(a.id))
+          _movedTo.containsKey(a.id) ? a.copyWith(relativePath: _movedTo[a.id]) : a,
+    ];
+    await _saveCache();
+
     // Gemerkte Ordner ohne Fotos (gelöscht oder nie befüllt) vergessen.
     final folderPaths = _all.map((a) => a.relativePath).toSet();
     _used.removeWhere((p, _) => !folderPaths.contains(p));
@@ -97,9 +131,39 @@ class Gallery {
     final existing = _all.map((a) => a.id).toSet();
     if (_reviewed.any((id) => !existing.contains(id))) {
       _reviewed = _reviewed.intersection(existing);
+      final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(_reviewedKey, _reviewed.toList());
     }
   }
+
+  Future<void> _saveCache() async {
+    final rows = [for (final a in _all) _toRow(a)];
+    final text = await Isolate.run(() => jsonEncode(rows));
+    final file = await _cacheFile;
+    final tmp = File('${file.path}.tmp');
+    await tmp.writeAsString(text, flush: true);
+    await tmp.rename(file.path); // atomar, damit kein halber Cache entsteht
+  }
+
+  static List<Object?> _toRow(AssetEntity a) => [
+        a.id, a.typeInt, a.width, a.height, a.duration, a.orientation,
+        a.createDateSecond, a.modifiedDateSecond, a.relativePath, a.title, a.mimeType, a.subtype,
+      ];
+
+  static AssetEntity _fromRow(List r) => AssetEntity(
+        id: r[0] as String,
+        typeInt: r[1] as int,
+        width: r[2] as int,
+        height: r[3] as int,
+        duration: r[4] as int,
+        orientation: r[5] as int,
+        createDateSecond: r[6] as int?,
+        modifiedDateSecond: r[7] as int?,
+        relativePath: r[8] as String?,
+        title: r[9] as String?,
+        mimeType: r[10] as String?,
+        subtype: r[11] as int,
+      );
 
   bool get isEmpty => _all.isEmpty;
 
@@ -173,6 +237,8 @@ class Gallery {
     if (toTrash.isNotEmpty) {
       final trashed = await PhotoManager.editor.android.moveToTrash(toTrash);
       result.trashed = trashed.length;
+      _trashedIds.addAll(trashed);
+      _all.removeWhere((a) => _trashedIds.contains(a.id));
       result.failed += toTrash.length - trashed.length;
     }
 
@@ -185,7 +251,12 @@ class Gallery {
           .moveAssetsToPath(entities: assets, targetPath: target);
       if (ok) {
         result.moved += assets.length;
-        done.addAll(assets.map((a) => a.id));
+        final ids = assets.map((a) => a.id).toSet();
+        done.addAll(ids);
+        for (final id in ids) {
+          _movedTo[id] = target;
+        }
+        _all = [for (final a in _all) ids.contains(a.id) ? a.copyWith(relativePath: target) : a];
       } else {
         result.failed += assets.length;
       }
@@ -196,6 +267,7 @@ class Gallery {
       result.kept++;
     }
 
+    if (result.trashed + result.moved > 0) await _saveCache();
     if (done.isNotEmpty) {
       _reviewed.addAll(done);
       final prefs = await SharedPreferences.getInstance();

@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import 'gallery.dart';
+import 'photo_viewer.dart';
 
 class SwipeScreen extends StatefulWidget {
   const SwipeScreen({super.key, required this.gallery, required this.group});
@@ -300,6 +301,7 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
                 if (!_fly.isAnimating) setState(() => _drag += d.delta);
               },
               onPanEnd: _onPanEnd,
+              onTap: () => PhotoViewer.open(context, current, preview: _image(current)),
               child: Transform.translate(
                 offset: _drag,
                 child: Transform.rotate(
