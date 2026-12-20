@@ -26,9 +26,13 @@ class Decision {
 }
 
 class PhotoGroup {
-  PhotoGroup(this.title, this.assets);
+  PhotoGroup(this.title, this.all, this.open);
   final String title;
-  final List<AssetEntity> assets;
+
+  /// Alle Fotos der Gruppe und die noch nicht sortierten, je nach Aufnahmezeit aufsteigend.
+  final List<AssetEntity> all;
+  final List<AssetEntity> open;
+  bool get done => open.isEmpty;
 }
 
 class Folder {
@@ -63,9 +67,14 @@ class Gallery {
   Map<String, int> _used = {};
   FolderSort _folderSort = FolderSort.frequent;
 
-  Future<bool> requestAccess() async {
-    final state = await PhotoManager.requestPermissionExtend();
-    return state.hasAccess;
+  /// [PermissionState.limited]: Nur ausgewählte Fotos freigegeben (Android 14+).
+  Future<PermissionState> requestAccess() => PhotoManager.requestPermissionExtend();
+
+  /// Wie die Samsung-Galerie: nach Aufnahmezeit aufsteigend. MediaStore
+  /// sortiert nur nach „hinzugefügt am“, darum hier.
+  static int _byDate(AssetEntity a, AssetEntity b) {
+    final c = (a.createDateSecond ?? 0).compareTo(b.createDateSecond ?? 0);
+    return c != 0 ? c : a.id.compareTo(b.id);
   }
 
   /// Fotos, die in dieser Sitzung gelöscht wurden. Ein gerade laufender
@@ -90,7 +99,7 @@ class Gallery {
       if (!await file.exists()) return false;
       final text = await file.readAsString();
       final rows = await Isolate.run(() => jsonDecode(text) as List);
-      _all = [for (final r in rows) _fromRow(r as List)];
+      _all = [for (final r in rows) _fromRow(r as List)]..sort(_byDate);
       return _all.isNotEmpty;
     } catch (_) {
       return false; // Kaputter Cache: einfach neu einlesen.
@@ -103,8 +112,10 @@ class Gallery {
     final paths = await PhotoManager.getAssetPathList(
       type: RequestType.common,
       onlyAll: true,
+      // Ohne ignoreSize fehlen Fotos, deren Größe MediaStore (noch) nicht kennt.
       filterOption: FilterOptionGroup(
-        orders: [const OrderOption(type: OrderOptionType.createDate, asc: true)],
+        imageOption: const FilterOption(sizeConstraint: SizeConstraint(ignoreSize: true)),
+        videoOption: const FilterOption(sizeConstraint: SizeConstraint(ignoreSize: true)),
       ),
     );
     final loaded = <AssetEntity>[];
@@ -122,7 +133,7 @@ class Gallery {
       for (final a in loaded)
         if (!_trashedIds.contains(a.id))
           _movedTo.containsKey(a.id) ? a.copyWith(relativePath: _movedTo[a.id]) : a,
-    ];
+    ]..sort(_byDate);
     await _saveCache();
 
     // Gemerkte Ordner ohne Fotos (gelöscht oder nie befüllt) vergessen.
@@ -203,29 +214,26 @@ class Gallery {
     return list;
   }
 
-  /// Noch nicht sortierte Fotos, gruppiert. Monate: neueste zuerst.
+  /// Alle Fotos gruppiert, mit den jeweils noch offenen. Monate: neueste zuerst.
   List<PhotoGroup> groups(Grouping grouping) {
-    final open = _all.where((a) => !_reviewed.contains(a.id));
     final map = <String, List<AssetEntity>>{};
-    for (final a in open) {
+    for (final a in _all) {
       final key = grouping == Grouping.month
           ? DateFormat('yyyy-MM').format(a.createDateTime)
           : (a.relativePath ?? '');
       map.putIfAbsent(key, () => []).add(a);
     }
+    PhotoGroup group(String title, List<AssetEntity> all) =>
+        PhotoGroup(title, all, [for (final a in all) if (!_reviewed.contains(a.id)) a]);
     final keys = map.keys.toList();
     if (grouping == Grouping.month) {
       keys.sort((a, b) => b.compareTo(a));
       return [
-        for (final k in keys)
-          PhotoGroup(
-            DateFormat('MMMM yyyy', 'de').format(DateTime.parse('$k-01')),
-            map[k]!,
-          ),
+        for (final k in keys) group(DateFormat('MMMM yyyy', 'de').format(DateTime.parse('$k-01')), map[k]!),
       ];
     }
     keys.sort((a, b) => folderName(a).toLowerCase().compareTo(folderName(b).toLowerCase()));
-    return [for (final k in keys) PhotoGroup(folderName(k), map[k]!)];
+    return [for (final k in keys) group(folderName(k), map[k]!)];
   }
 
   /// Führt die Entscheidungen aus. Android zeigt je Aktion eine

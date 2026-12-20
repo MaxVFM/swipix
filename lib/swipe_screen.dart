@@ -20,7 +20,8 @@ class SwipeScreen extends StatefulWidget {
 }
 
 class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStateMixin {
-  late final List<AssetEntity> _assets = widget.group.assets;
+  /// Offene Fotos; ist die Gruppe erledigt, alle zum erneuten Sortieren.
+  late final List<AssetEntity> _assets = widget.group.done ? widget.group.all : widget.group.open;
   final List<Decision> _pending = [];
   final Map<String, Future<Uint8List?>> _images = {};
   int _index = 0;

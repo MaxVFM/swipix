@@ -49,6 +49,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _gallery = Gallery();
   Grouping _grouping = Grouping.month;
   bool? _hasAccess;
+  bool _limited = false;
   bool _loading = true;
   int _done = 0, _total = 0;
 
@@ -75,10 +76,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// Zeigt sofort die gespeicherte Liste und gleicht danach im Hintergrund ab.
   Future<void> _start() async {
-    final access = await _gallery.requestAccess();
+    final state = await _gallery.requestAccess();
+    final access = state.hasAccess;
     if (access) await _gallery.loadCache();
     if (!mounted) return;
-    setState(() => _hasAccess = access);
+    setState(() {
+      _hasAccess = access;
+      _limited = state == PermissionState.limited;
+    });
     if (access) await _refresh();
   }
 
@@ -160,18 +165,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
         ),
         const UpdateBanner(),
+        if (_limited) _limitedBanner(),
         if (_loading) LinearProgressIndicator(value: _total == 0 ? null : _done / _total, minHeight: 2),
         Expanded(
           child: RefreshIndicator(
             onRefresh: _refresh,
             child: groups.isEmpty
                 ? ListView(children: [
-                    _message(Icons.celebration_outlined, 'Alles sortiert! Keine neuen Fotos.', null),
+                    _message(Icons.photo_library_outlined, 'Keine Fotos gefunden.', null),
                   ])
                 : ListView.builder(
                     itemCount: groups.length,
                     itemBuilder: (_, i) => _GroupTile(
-                      key: ValueKey(groups[i].assets.first.id),
+                      key: ValueKey('${_grouping.name}/${groups[i].title}/${groups[i].open.length}'),
                       group: groups[i],
                       onTap: () => _open(groups[i]),
                     ),
@@ -181,6 +187,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ],
     );
   }
+
+  /// Android 14+: Nur ausgewählte Fotos freigegeben, die übrigen sieht Swipix nicht.
+  Widget _limitedBanner() => Card.filled(
+        margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+        child: ListTile(
+          leading: const Icon(Icons.lock_outline),
+          title: const Text('Nur ausgewählte Fotos freigegeben'),
+          subtitle: const Text('Swipix sieht deshalb nicht alle Fotos. Tippe, um „Alle zulassen“ zu wählen.'),
+          onTap: () async {
+            await PhotoManager.openSetting();
+            _start();
+          },
+        ),
+      );
 
   Widget _loadingView() {
     final t = Theme.of(context).textTheme;
@@ -238,29 +258,42 @@ class _GroupTile extends StatefulWidget {
 }
 
 class _GroupTileState extends State<_GroupTile> {
-  late final _thumb = widget.group.assets.first.thumbnailDataWithSize(const ThumbnailSize.square(168));
+  late final _thumb = (widget.group.done ? widget.group.all : widget.group.open)
+      .first
+      .thumbnailDataWithSize(const ThumbnailSize.square(168));
 
+  /// Erledigte Gruppen bleiben sichtbar, ausgegraut mit Haken; antippen sortiert sie erneut.
   @override
   Widget build(BuildContext context) {
     final group = widget.group;
-    final n = group.assets.length;
+    final total = group.all.length, open = group.open.length;
+    final cs = Theme.of(context).colorScheme;
     return ListTile(
       onTap: widget.onTap,
-      leading: ClipRRect(
-        borderRadius: BorderRadius.circular(8),
-        child: SizedBox.square(
-          dimension: 56,
-          child: FutureBuilder(
-            future: _thumb,
-            builder: (_, s) => s.data == null
-                ? ColoredBox(color: Theme.of(context).colorScheme.surfaceContainerHighest)
-                : Image.memory(s.data!, fit: BoxFit.cover),
+      leading: Opacity(
+        opacity: group.done ? 0.4 : 1,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: SizedBox.square(
+            dimension: 56,
+            child: FutureBuilder(
+              future: _thumb,
+              builder: (_, s) => s.data == null
+                  ? ColoredBox(color: cs.surfaceContainerHighest)
+                  : Image.memory(s.data!, fit: BoxFit.cover),
+            ),
           ),
         ),
       ),
-      title: Text(group.title),
-      subtitle: Text(n == 1 ? '1 neues Foto' : '$n neue Fotos'),
-      trailing: const Icon(Icons.chevron_right),
+      title: Text(group.title, style: group.done ? TextStyle(color: cs.onSurfaceVariant) : null),
+      subtitle: Text(switch (open) {
+        0 => total == 1 ? 'Erledigt · 1 Foto' : 'Erledigt · $total Fotos',
+        _ when open == total => open == 1 ? '1 neues Foto' : '$open neue Fotos',
+        _ => '$open neu von $total',
+      }),
+      trailing: group.done
+          ? const Icon(Icons.check_circle_rounded, color: Color(0xFF22C55E))
+          : const Icon(Icons.chevron_right),
     );
   }
 }
