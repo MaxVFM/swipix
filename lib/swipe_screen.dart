@@ -57,13 +57,11 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
   Future<void> _decide(Swipe swipe) async {
     final asset = _current;
     if (asset == null || _fly.isAnimating || _saving) return;
-    String? target;
-    if (swipe == Swipe.move) {
-      target = await _pickFolder(asset);
-      if (target == null || !mounted) {
-        if (mounted) _animateTo(Offset.zero);
-        return;
-      }
+    final decision = await _prepare(asset, swipe);
+    if (!mounted) return;
+    if (decision == null) {
+      _animateTo(Offset.zero);
+      return;
     }
     final size = MediaQuery.sizeOf(context);
     await _animateTo(switch (swipe) {
@@ -73,10 +71,33 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
       Swipe.skip => Offset(_drag.dx, size.height),
     });
     setState(() {
-      _pending.add(Decision(asset, swipe, target));
+      _pending.add(decision);
       _index++;
       _drag = Offset.zero;
     });
+  }
+
+  /// Fragt nach, was für die Entscheidung noch fehlt; null = abgebrochen.
+  Future<Decision?> _prepare(AssetEntity asset, Swipe swipe) async {
+    if (swipe == Swipe.move) {
+      final target = await _pickFolder(asset);
+      return target == null ? null : Decision(asset, swipe, target);
+    }
+    if (swipe == Swipe.delete && widget.gallery.inAlbum(asset)) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Fürs Fotoalbum gesammelt'),
+          content: const Text('Gelöscht fehlt das Foto auch in deiner Sammlung. Trotzdem löschen?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Nicht löschen')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Löschen')),
+          ],
+        ),
+      );
+      if (ok != true) return null;
+    }
+    return Decision(asset, swipe);
   }
 
   Future<void> _animateTo(Offset end) async {
@@ -147,13 +168,9 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
   Future<void> _redecide(Decision d) async {
     final swipe = await PhotoViewer.open(context, d.asset, preview: _image(d.asset), decide: true, selected: d.swipe);
     if (swipe == null || !mounted) return;
-    String? target;
-    if (swipe == Swipe.move) {
-      target = await _pickFolder(d.asset);
-      if (target == null) return;
-    }
+    final decision = await _prepare(d.asset, swipe);
     final i = _pending.indexOf(d);
-    if (i >= 0 && mounted) setState(() => _pending[i] = Decision(d.asset, swipe, target));
+    if (decision != null && i >= 0 && mounted) setState(() => _pending[i] = decision);
   }
 
   Future<void> _cancel() async {
@@ -344,6 +361,7 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
                   child: Stack(
                     children: [
                       Positioned.fill(child: _card(current)),
+                      if (current.type == AssetType.image) Positioned(top: 12, right: 12, child: _albumButton(current)),
                       _stamp(),
                     ],
                   ),
@@ -353,6 +371,23 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
           ),
         ],
       ),
+    );
+  }
+
+  /// Sammelt das Foto fürs Fotoalbum, unabhängig vom Wischen und sofort gespeichert.
+  Widget _albumButton(AssetEntity a) {
+    final on = widget.gallery.inAlbum(a);
+    return FilledButton.icon(
+      style: FilledButton.styleFrom(
+        backgroundColor: on ? const Color(0xFF6C4DF6) : Colors.black54,
+        foregroundColor: Colors.white,
+      ),
+      onPressed: () async {
+        await widget.gallery.setInAlbum({a.id}, !on);
+        if (mounted) setState(() {});
+      },
+      icon: Icon(on ? Icons.bookmark_added_rounded : Icons.bookmark_add_outlined),
+      label: Text(on ? 'Im Album' : 'Album'),
     );
   }
 

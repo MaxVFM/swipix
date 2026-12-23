@@ -4,6 +4,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+import 'album_screen.dart';
 import 'gallery.dart';
 import 'settings_screen.dart';
 import 'swipe_screen.dart';
@@ -121,6 +122,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       appBar: AppBar(
         title: const Text('Swipix'),
         actions: [
+          if (_hasAccess == true)
+            IconButton(
+              tooltip: 'Fotoalbum',
+              icon: Badge.count(
+                count: _gallery.album.length,
+                isLabelVisible: _gallery.album.isNotEmpty,
+                child: const Icon(Icons.photo_album_outlined),
+              ),
+              onPressed: () async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => AlbumScreen(gallery: _gallery)),
+                );
+                if (mounted) setState(() {});
+              },
+            ),
           IconButton(
             tooltip: 'Einstellungen',
             icon: const Icon(Icons.settings_outlined),

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -60,11 +61,18 @@ class Gallery {
   static const _reviewedKey = 'reviewed_ids';
   static const _usedKey = 'folder_used';
   static const _sortKey = 'folder_sort';
+  static const _albumKey = 'album_ids';
   static const _pageSize = 500;
+
+  /// Ziel der Album-Kopien. Swipix blendet den Ordner beim Sortieren aus,
+  /// sonst käme jedes gesammelte Foto doppelt vor.
+  static const albumFolder = 'Pictures/Swipix Fotoalbum/';
+  static const _albumChannel = MethodChannel('swipix/album');
 
   List<AssetEntity> _all = [];
   Set<String> _reviewed = {};
   Map<String, int> _used = {};
+  Set<String> _album = {};
   FolderSort _folderSort = FolderSort.frequent;
 
   /// [PermissionState.limited]: Nur ausgewählte Fotos freigegeben (Android 14+).
@@ -92,6 +100,7 @@ class Gallery {
   Future<bool> loadCache() async {
     final prefs = await SharedPreferences.getInstance();
     _reviewed = (prefs.getStringList(_reviewedKey) ?? []).toSet();
+    _album = (prefs.getStringList(_albumKey) ?? []).toSet();
     _folderSort = FolderSort.values[prefs.getInt(_sortKey) ?? 0];
     _used = Map<String, int>.from(jsonDecode(prefs.getString(_usedKey) ?? '{}') as Map);
     try {
@@ -131,7 +140,7 @@ class Gallery {
     // Während des Abgleichs gespeicherte Änderungen nicht überschreiben.
     _all = [
       for (final a in loaded)
-        if (!_trashedIds.contains(a.id))
+        if (!_trashedIds.contains(a.id) && a.relativePath != albumFolder)
           _movedTo.containsKey(a.id) ? a.copyWith(relativePath: _movedTo[a.id]) : a,
     ]..sort(_byDate);
     await _saveCache();
@@ -178,6 +187,44 @@ class Gallery {
       );
 
   bool get isEmpty => _all.isEmpty;
+
+  // ---------- Fotoalbum-Sammlung ----------
+
+  bool inAlbum(AssetEntity a) => _album.contains(a.id);
+
+  /// Gesammelte Fotos nach Aufnahmezeit. Markierungen nicht auffindbarer Fotos
+  /// bleiben gespeichert: aus dem Papierkorb zurückgeholt, sind sie wieder da.
+  List<AssetEntity> get album => [for (final a in _all) if (_album.contains(a.id)) a];
+
+  Future<void> setInAlbum(Set<String> ids, bool value) async {
+    value ? _album.addAll(ids) : _album.removeAll(ids);
+    await (await SharedPreferences.getInstance()).setStringList(_albumKey, _album.toList());
+  }
+
+  /// Kopiert die Originaldateien ohne Neukomprimierung nach [albumFolder].
+  /// Der Dateiname beginnt mit der Aufnahmezeit, damit die Reihenfolge auch am
+  /// PC und beim Druckdienst stimmt. Schon Kopiertes wird übersprungen.
+  Future<({int copied, int existing, int failed})> copyToAlbumFolder(
+    List<AssetEntity> photos, {
+    void Function(int done)? onProgress,
+  }) async {
+    var copied = 0, existing = 0, failed = 0;
+    for (final a in photos) {
+      try {
+        final isNew = await _albumChannel.invokeMethod<bool>('copy', {
+          'id': int.parse(a.id),
+          'name': '${DateFormat('yyyy-MM-dd_HH-mm-ss').format(a.createDateTime)}_${a.id}',
+          'folder': albumFolder,
+          'takenMs': a.createDateTime.millisecondsSinceEpoch,
+        });
+        isNew! ? copied++ : existing++;
+      } on PlatformException {
+        failed++;
+      }
+      onProgress?.call(copied + existing + failed);
+    }
+    return (copied: copied, existing: existing, failed: failed);
+  }
 
   FolderSort get folderSort => _folderSort;
 

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import 'gallery.dart';
+import 'photo_tile.dart';
 import 'swipe_style.dart';
 
 /// Kontroll-Liste aller noch nicht gespeicherten Entscheidungen einer Art.
@@ -92,29 +93,12 @@ class _DecisionListState extends State<DecisionList> {
     );
   }
 
-  Widget _tile(Decision d) => GestureDetector(
+  Widget _tile(Decision d) => PhotoTile(
+        thumb: _thumb(d.asset),
+        isVideo: d.asset.type == AssetType.video,
         onTap: () async {
           await widget.onTap(d);
           if (mounted) setState(() {});
         },
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(10),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              ColoredBox(color: Theme.of(context).colorScheme.surfaceContainerHighest),
-              FutureBuilder(
-                future: _thumb(d.asset),
-                builder: (_, s) => s.data == null ? const SizedBox() : Image.memory(s.data!, fit: BoxFit.cover),
-              ),
-              if (d.asset.type == AssetType.video)
-                const Positioned(
-                  right: 4,
-                  bottom: 4,
-                  child: Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 22),
-                ),
-            ],
-          ),
-        ),
       );
 }
