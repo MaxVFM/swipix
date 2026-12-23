@@ -125,6 +125,11 @@ class MainActivity : FlutterActivity() {
                 val output = contentResolver.openOutputStream(target) ?: throw IOException("Ziel nicht beschreibbar")
                 val written = output.use { o -> temp.inputStream().use { it.copyTo(o) } }
                 if (written != temp.length()) throw IOException("Kopie unvollständig")
+                // Android verwirft beim Einlesen eine EXIF-Zeit ohne Zeitzone, wenn die Dateizeit
+                // mehr als einen Tag abweicht. Darum bekommt die Kopie die Aufnahmezeit als Dateizeit.
+                contentResolver.query(target, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use {
+                    if (it.moveToFirst()) File(it.getString(0)).setLastModified(takenMs)
+                }
                 val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
                 if (contentResolver.update(target, done, null, null) != 1) throw IOException("Kopie nicht abgeschlossen")
             } catch (e: Exception) {

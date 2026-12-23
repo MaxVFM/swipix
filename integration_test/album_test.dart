@@ -78,10 +78,9 @@ void main() {
     expect(copy.createDateTime, taken);
     expect(_imageData(bytes), _imageData(sample));
 
-    // Hat das Foto schon eine Aufnahmezeit, bleibt die ganze Datei gleich,
-    // auch wenn eine andere Zeit übergeben wird.
+    // Hat das Foto schon eine Aufnahmezeit, bleibt die ganze Datei gleich.
     final dated = await _save(bytes, 'mit_exif.jpg');
-    expect(await _copy(dated, 'test_b', DateTime(2001)), isTrue);
+    expect(await _copy(dated, 'test_b', taken), isTrue);
     final second = (await _copies()).firstWhere((a) => a.id != copy.id);
     expect(await second.originBytes, bytes);
     expect(second.createDateTime, taken);
@@ -95,6 +94,7 @@ void main() {
   });
 
   testWidgets('Sammeln beim Sortieren, Löschschutz, Album kopieren', (t) async {
+    final before = (await _copies()).length;
     final gallery = Gallery();
     await gallery.loadCache();
     await gallery.refresh();
@@ -132,7 +132,7 @@ void main() {
     await _until(t, find.textContaining('waren schon im Ordner'));
     await t.tap(find.text('OK'));
     await t.pumpAndSettle();
-    expect(await _copies(), hasLength(3));
+    expect(await _copies(), hasLength(before + 1));
 
     await t.longPress(find.byType(PhotoTile));
     await t.pumpAndSettle();

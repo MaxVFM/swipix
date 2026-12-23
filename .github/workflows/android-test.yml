@@ -6,6 +6,10 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: android-test
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
