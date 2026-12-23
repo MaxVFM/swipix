@@ -301,7 +301,7 @@ class _SwipeScreenState extends State<SwipeScreen> with SingleTickerProviderStat
           leading: TextButton(onPressed: _saving ? null : _cancel, child: const Text('Abbrechen')),
           title: Column(
             children: [
-              Text(widget.group.title),
+              FittedBox(fit: BoxFit.scaleDown, child: Text(widget.group.title)),
               Text(
                 '${math.min(_index + 1, _assets.length)} / ${_assets.length}',
                 style: Theme.of(context).textTheme.bodySmall,
